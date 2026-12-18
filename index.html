@@ -663,7 +663,8 @@ function etatStock(a,k=stk(a)){if(!a.stocke)return['Service','',''];if(k.s<=0)re
 const reste=f=>r2(f.ttc-sum(f.paiements,p=>p.montant));
 const retard=f=>diff(f.echeance,TODAY);
 function statutF(f){const r=reste(f);if(r<=0.004)return['Payée','ok'];if(f.echeance<TODAY)return['En retard','bad'];if(f.paiements.length)return['Partiellement payée','warn'];return['À échéance','']}
-function manque(v){return v.lignes.filter(l=>{const a=art(l.aid);return a&&a.stocke&&stockReel(a.id)<l.qte}).map(l=>({l,a:art(l.aid),dispo:stockReel(l.aid)}))}
+function dispoPour(v,aid){const autres=sum(S.ventes.filter(x=>x.etat==='commande'&&x.id!==v.id),x=>sum(x.lignes.filter(l=>l.aid===aid),l=>l.qte));return stockReel(aid)-autres}
+function manque(v){return v.lignes.filter(l=>{const a=art(l.aid);return a&&a.stocke&&dispoPour(v,a.id)<l.qte}).map(l=>({l,a:art(l.aid),dispo:Math.max(0,dispoPour(v,l.aid))}))}
 function newVente(cid,lignes,remise,d){const v={id:'v'+uid(),ref:nref('VE'),cid,date:d,etat:'devis',remise:+remise||0,lignes:lignes.map(l=>{const a=art(l.aid);return{aid:a.id,nom:a.nom,unite:a.unite,qte:+l.qte,pu:+a.pv,pa:+a.pa}}),hist:[[d,'Devis créé']]};S.ventes.push(v);return v}
 function confirmer(v,d){v.etat='commande';v.dcmd=d;v.hist.push([d,'Commande confirmée par le client : les articles sont réservés dans le stock'])}
 function livrer(v,d){if(manque(v).length)return false;let n=0;for(const l of v.lignes){const a=art(l.aid);if(a&&a.stocke){mvt(d,a.id,-l.qte,'Livraison client',v.ref);n+=l.qte}}v.etat='livree';v.dliv=d;v.hist.push([d,'Livraison validée : '+n+' article'+(n>1?'s':'')+' sortis du stock']);return n||true}
@@ -680,9 +681,9 @@ function facturerAchat(a,d,num){const t=tot(a.lignes),fo=frn(a.fid);const f={id:
   ecrire(d,'AC',f.ref,'Facture '+(fo?.nom||''),[['607',t.ht,0],['44566',t.tva,0],['401',0,t.ttc]]);a.etat='facturee';a.fid2=f.id;a.hist.push([d,'Facture fournisseur '+f.ref+' enregistrée et écriture passée au journal des achats']);return f}
 function suggestions(){const out=[];for(const a of S.articles){if(!a.stocke||!a.fid)continue;const k=stk(a),prev=k.d+k.c+k.b;if(prev<a.min)out.push({a,k,q:a.min*2-prev})}return out}
 function chargesMois(d){const m=MOISL[P(d).getMonth()]+' '+d.slice(0,4),k=d.slice(0,7);
-  if(S.ecritures.some(e=>e.piece==='LOY-'+k))return false;
-  if(+S.loyer)ecrire(d,'BQ','LOY-'+k,'Loyer '+m,[['613',+S.loyer,0],['512',0,+S.loyer]]);
-  if(+S.salaires)ecrire(d,'BQ','SAL-'+k,'Salaires et charges '+m,[['641',+S.salaires,0],['512',0,+S.salaires]]);return true}
+  const has=p=>S.ecritures.some(e=>e.piece===p+'-'+k);let n=0;
+  if(+S.loyer&&!has('LOY')){ecrire(d,'BQ','LOY-'+k,'Loyer '+m,[['613',+S.loyer,0],['512',0,+S.loyer]]);n++}
+  if(+S.salaires&&!has('SAL')){ecrire(d,'BQ','SAL-'+k,'Salaires et charges '+m,[['641',+S.salaires,0],['512',0,+S.salaires]]);n++}return n>0}
 
 /* ---------- Données d’exemple simulées sur 12 mois ---------- */
 function sample(){
@@ -721,8 +722,12 @@ function sample(){
 }
 
 let store=true;
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.articles))return s}catch(e){store=false}return null}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){store=false}}
+let loadMsg='';
+function load(){let raw=null;try{raw=localStorage.getItem(KEY)}catch(e){store=false;return null}if(!raw)return null;
+  try{const s=JSON.parse(raw);if(s&&Array.isArray(s.articles))return s}catch(e){}
+  try{localStorage.setItem(KEY+'-illisible',raw)}catch(e){}loadMsg='Les données enregistrées étaient illisibles : une copie a été mise de côté et l’exemple a été rechargé.';return null}
+let saveWarned=false;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));store=true;saveWarned=false}catch(e){store=false;if(!saveWarned){saveWarned=true;setTimeout(()=>toast('Attention : l’enregistrement a échoué (stockage du navigateur plein ou bloqué). Exportez une sauvegarde depuis Réglages.',false),60)}}}
 function norm(){for(const k of ['clients','fournisseurs','articles','ventes','achats','factures','mouvements','ecritures'])S[k]=Array.isArray(S[k])?S[k]:[];S.seq=S.seq||{};S.onb=S.onb||{};S.dv=S.dv||{cid:'',lignes:[],remise:0};S.dv.lignes=S.dv.lignes||[];S.da=S.da||{fid:'',lignes:[]};S.da.lignes=S.da.lignes||[];for(const k of ['objectif','delaiClient','delaiFrn','loyer','salaires'])S[k]=S[k]??0;S.entreprise=S.entreprise??'Mon entreprise';if(S.exemple&&S.entreprise==='Mon entreprise')S.entreprise='Bureaux & Cie'}
 S=load()||sample();norm();
 const hist=[];
@@ -755,6 +760,8 @@ const vPill=v=>{if(v.etat==='facturee'){const f=fac(v.fid);if(f&&reste(f)<=0.004
 const aPill=a=>{if(a.etat==='facturee'){const f=fac(a.fid2);if(f&&reste(f)<=0.004)return pill('Payée','ok')}return pill(...AET[a.etat])};
 const fPill=f=>{const s=statutF(f);return pill(s[0]==='En retard'?'En retard de '+retard(f)+'\u00a0j':s[0],s[1])};
 
+const LIM={v:50,a:50,m:60,f:50};
+function moreBtn(k,n){return n>LIM[k]?`<div style="padding:10px 14px"><button class="btn gh sm" type="button" data-act="more" data-v="${k}">Afficher plus (${n-LIM[k]} restant${n-LIM[k]>1?'s':''})</button></div>`:''}
 
 /* ---------- Navigation ---------- */
 const VIEWS=[['accueil','Tableau de bord','home'],['ventes','Ventes','cart'],['achats','Achats','truck'],['stock','Stock','box'],['factures','Facturation','invoice'],['compta','Comptabilité','book'],['contacts','Contacts','users'],['rapports','Rapports','chart'],['reglages','Réglages','gear']];
@@ -791,7 +798,7 @@ function renderHome(){
   <div class="card kpi"><span>Trésorerie</span><b>${eur(tr)}</b><small class="${tr<0?'dn':''}">solde du compte bancaire</small></div>
   <div class="card kpi"><span>À encaisser (clients)</span><b>${eur(sum(enc,reste))}</b><small class="${late.length?'dn':''}">${late.length?'dont '+eur(sum(late,reste))+' en retard':'aucun retard'}</small></div>
   <div class="card kpi"><span>À payer (fournisseurs)</span><b>${eur(sum(dec,reste))}</b><small>${dec.length} facture${dec.length>1?'s':''} en attente</small></div>
-  <div class="card kpi"><span>Valeur du stock</span><b>${eur(vs)}</b><small class="${sg.length?'dn':''}">${sg.length?sg.length+' article'+(sg.length>1?'s':'')+' à recommander':'stock suffisant'}</small></div>`;
+  <div class="card kpi"><span>Valeur du stock</span><b>${eur(vs)}</b><small class="${sg.length?'dn':''}">${sg.length?sg.length+' article'+(sg.length>1?'s':'')+' à recommander':(S.articles.some(a=>a.stocke&&etatStock(a)[1]!=='ok')?'articles sous le seuil déjà en commande':'stock suffisant')}</small></div>`;
   const ac=S.achats.filter(a=>a.etat==='commandee').length,nd=S.ventes.filter(v=>v.etat==='devis').length,nc=S.ventes.filter(v=>v.etat==='commande'||v.etat==='livree').length;
   $('#flow').innerHTML=`<div class="hd"><h2>Le circuit de l’entreprise</h2><small>cliquez sur une étape</small></div><div class="flow">
    <button class="fstep" type="button" data-act="goto" data-id="achats"><span class="ico">${ic('truck')}</span><span>1. Achats</span><b>${ac} en cours</b><small>commandes fournisseurs</small></button>
@@ -825,15 +832,15 @@ function renderVentes(){
   $('#vtabs').innerHTML=T.map(([k,l,f])=>`<button type="button" class="${k===vtab?'on':''}" data-act="vtab" data-v="${k}">${l}<span>${S.ventes.filter(f).length}</span></button>`).join('');
   const q=$('#vq').value.trim().toLowerCase(),f=(T.find(x=>x[0]===vtab)||T[0])[2];
   const L=S.ventes.filter(v=>f(v)&&(!q||(v.ref+' '+(cli(v.cid)?.nom||'')).toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.ref.localeCompare(a.ref));
-  $('#vtabl').innerHTML=`<table class="stack"><thead><tr><th>Vente</th><th>Date</th><th class="n">Montant HT</th><th class="n">Marge</th><th>Étape</th><th>Prochaine action</th></tr></thead><tbody>${L.slice(0,80).map(v=>{const c=cli(v.cid),t=tot(v.lignes,v.remise),na=nextAction(v);
-    return`<tr tabindex="0" data-act="openv" data-id="${esc(v.id)}"><td><div class="who">${av(c)}<div><b>${esc(c?.nom||'—')}</b><small>${esc(v.ref)} · ${v.lignes.length} ligne${v.lignes.length>1?'s':''}</small></div></div></td><td>${fd(v.date)}</td><td class="n">${eur(t.ht)}</td><td class="n">${eur(t.marge)}</td><td>${vPill(v)}</td><td><span class="mini" style="${na[1]==='bad'?'color:var(--bad);font-weight:600':na[1]==='warn'?'color:var(--warn);font-weight:600':''}">${esc(na[0])}</span></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Aucune vente ici.</td></tr>'}</tbody></table>${L.length>80?`<p class="note" style="padding:0 14px 12px">80 ventes affichées sur ${L.length}.</p>`:''}`;
+  $('#vtabl').innerHTML=`<table class="stack"><thead><tr><th>Vente</th><th>Date</th><th class="n">Montant HT</th><th class="n">Marge</th><th>Étape</th><th>Prochaine action</th></tr></thead><tbody>${L.slice(0,LIM.v).map(v=>{const c=cli(v.cid),t=tot(v.lignes,v.remise),na=nextAction(v);
+    return`<tr tabindex="0" data-act="openv" data-id="${esc(v.id)}"><td><div class="who">${av(c)}<div><b>${esc(c?.nom||'—')}</b><small>${esc(v.ref)} · ${v.lignes.length} ligne${v.lignes.length>1?'s':''}</small></div></div></td><td>${fd(v.date)}</td><td class="n">${eur(t.ht)}</td><td class="n">${eur(t.marge)}</td><td>${vPill(v)}</td><td><span class="mini" style="${na[1]==='bad'?'color:var(--bad);font-weight:600':na[1]==='warn'?'color:var(--warn);font-weight:600':''}">${esc(na[0])}</span></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Aucune vente ici.</td></tr>'}</tbody></table>${moreBtn('v',L.length)}`;
 }
 function renderAchats(){
   const T=[['encours','En cours',a=>a.etat!=='facturee'],['brouillon','À envoyer',a=>a.etat==='brouillon'],['commandee','À réceptionner',a=>a.etat==='commandee'],['recue','À facturer',a=>a.etat==='recue'],['facturee','Facturées',a=>a.etat==='facturee'],['all','Toutes',()=>true]];
   $('#atabs').innerHTML=T.map(([k,l,f])=>`<button type="button" class="${k===atab?'on':''}" data-act="atab" data-v="${k}">${l}<span>${S.achats.filter(f).length}</span></button>`).join('');
   const f=(T.find(x=>x[0]===atab)||T[0])[2],L=S.achats.filter(f).sort((a,b)=>b.date.localeCompare(a.date)||b.ref.localeCompare(a.ref));
-  $('#atabl').innerHTML=`<table class="stack"><thead><tr><th>Commande</th><th>Date</th><th class="n">Montant HT</th><th>État</th><th>Réception</th></tr></thead><tbody>${L.slice(0,80).map(a=>{const fo=frn(a.fid),t=tot(a.lignes);
-    return`<tr tabindex="0" data-act="opena" data-id="${esc(a.id)}"><td><div class="who">${av(fo)}<div><b>${esc(fo?.nom||'—')}</b><small>${esc(a.ref)} · ${a.lignes.length} article${a.lignes.length>1?'s':''}</small></div></div></td><td>${fd(a.date)}</td><td class="n">${eur(t.ht)}</td><td>${aPill(a)}</td><td>${a.drec?'Reçue le '+fd(a.drec):a.prevue?'<span style="color:'+(a.prevue<TODAY?'var(--bad)':'inherit')+'">Prévue le '+fd(a.prevue)+'</span>':'—'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aucune commande ici.</td></tr>'}</tbody></table>`;
+  $('#atabl').innerHTML=`<table class="stack"><thead><tr><th>Commande</th><th>Date</th><th class="n">Montant HT</th><th>État</th><th>Réception</th></tr></thead><tbody>${L.slice(0,LIM.a).map(a=>{const fo=frn(a.fid),t=tot(a.lignes);
+    return`<tr tabindex="0" data-act="opena" data-id="${esc(a.id)}"><td><div class="who">${av(fo)}<div><b>${esc(fo?.nom||'—')}</b><small>${esc(a.ref)} · ${a.lignes.length} article${a.lignes.length>1?'s':''}</small></div></div></td><td>${fd(a.date)}</td><td class="n">${eur(t.ht)}</td><td>${aPill(a)}</td><td>${a.drec?'Reçue le '+fd(a.drec):a.prevue?'<span style="color:'+(a.prevue<TODAY?'var(--bad)':'inherit')+'">Prévue le '+fd(a.prevue)+'</span>':'—'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aucune commande ici.</td></tr>'}</tbody></table>${moreBtn('a',L.length)}`;
 }
 
 /* ---------- Composer (devis / commande fournisseur) ---------- */
@@ -884,8 +891,8 @@ function renderStock(){
   $('#stabs').innerHTML=[['art','Articles',S.articles.length],['mvt','Mouvements de stock',S.mouvements.length]].map(([k,l,n])=>`<button type="button" class="${k===stab?'on':''}" data-act="stab" data-v="${k}">${l}<span>${n}</span></button>`).join('');
   $('#schips').innerHTML=stab==='art'?[['','Tous'],['w','À réapprovisionner'],['r','Rupture'],['s','Services']].map(([k,l])=>`<button type="button" data-act="sflt" data-v="${k}" class="${k===sflt?'on':''}">${l}</button>`).join(''):'';
   const q=$('#sq').value.trim().toLowerCase();
-  if(stab==='mvt'){const L=S.mouvements.filter(m=>!q||((art(m.aid)?.nom||'')+' '+m.doc+' '+m.type).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,120);
-    $('#stabl').innerHTML=`<table class="stack"><thead><tr><th>Date</th><th>Article</th><th>Type</th><th>Document</th><th class="n">Quantité</th></tr></thead><tbody>${L.map(m=>`<tr tabindex="0" data-act="openart" data-id="${esc(m.aid)}"><td>${fd(m.date)}</td><td>${esc(art(m.aid)?.nom||'—')}</td><td>${esc(m.type)}</td><td>${esc(m.doc)}</td><td class="n"><span class="qn ${m.qte>0?'p':'m'}">${m.qte>0?'+':''}${m.qte}</span></td></tr>`).join('')||'<tr><td colspan="5" class="empty">Aucun mouvement.</td></tr>'}</tbody></table>`;return}
+  if(stab==='mvt'){const L=S.mouvements.filter(m=>!q||((art(m.aid)?.nom||'')+' '+m.doc+' '+m.type).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date));
+    $('#stabl').innerHTML=`<table class="stack"><thead><tr><th>Date</th><th>Article</th><th>Type</th><th>Document</th><th class="n">Quantité</th></tr></thead><tbody>${L.slice(0,LIM.m).map(m=>`<tr tabindex="0" data-act="openart" data-id="${esc(m.aid)}"><td>${fd(m.date)}</td><td>${esc(art(m.aid)?.nom||'—')}</td><td>${esc(m.type)}</td><td>${esc(m.doc)}</td><td class="n"><span class="qn ${m.qte>0?'p':'m'}">${m.qte>0?'+':''}${m.qte}</span></td></tr>`).join('')||'<tr><td colspan="5" class="empty">Aucun mouvement.</td></tr>'}</tbody></table>${moreBtn('m',L.length)}`;return}
   const L=S.articles.filter(a=>{const e=etatStock(a);return(!q||(a.nom+' '+a.ref+' '+a.cat).toLowerCase().includes(q))&&(!sflt||(sflt==='s'?!a.stocke:e[2]===sflt||(sflt==='w'&&e[2]==='r')))});
   $('#stabl').innerHTML=`<table class="stack"><thead><tr><th>Article</th><th class="n">Stock réel</th><th class="n">Réservé</th><th class="n">Disponible</th><th class="n">En commande</th><th class="n">Seuil</th><th class="n">Valeur</th><th>État</th></tr></thead><tbody>${L.map(a=>{const k=stk(a),e=etatStock(a,k);
     return`<tr tabindex="0" data-act="openart" data-id="${esc(a.id)}"><td><div class="who"><span class="art" style="width:40px;aspect-ratio:1;border-radius:8px;flex:none">${svg(a.icon)}</span><div><b>${esc(a.nom)}</b><small>${esc(a.ref)} · ${esc(a.cat)}</small></div></div></td>${a.stocke?`<td class="n">${k.s}</td><td class="n">${k.r||'—'}</td><td class="n"><b style="${k.d<0?'color:var(--bad)':''}">${k.d}</b></td><td class="n">${k.c||'—'}</td><td class="n">${a.min}</td><td class="n">${eur(k.v)}</td>`:'<td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td>'}<td>${pill(e[0],e[1])}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Aucun article.</td></tr>'}</tbody></table>`;
@@ -901,7 +908,7 @@ function renderFactures(){
   $('#fchips').innerHTML=[['','Toutes'],['nonpayee','Non payées'],['retard','En retard'],['payee','Payées']].map(([k,l])=>`<button type="button" data-act="fflt" data-v="${k}" class="${k===fflt?'on':''}">${l}</button>`).join('');
   const q=$('#fq').value.trim().toLowerCase();
   const L=S.factures.filter(f=>f.type===ftab&&(!q||(f.ref+' '+(f.num||'')+' '+(tiers(f)?.nom||'')).toLowerCase().includes(q))&&(!fflt||(fflt==='payee'?reste(f)<=0.004:fflt==='retard'?reste(f)>0.004&&f.echeance<TODAY:reste(f)>0.004))).sort((a,b)=>b.date.localeCompare(a.date)||b.ref.localeCompare(a.ref));
-  $('#ftabl').innerHTML=`<table class="stack"><thead><tr><th>Facture</th><th>Date</th><th>Échéance</th><th class="n">Total TTC</th><th class="n">Reste dû</th><th>Statut</th></tr></thead><tbody>${L.slice(0,100).map(f=>{const t=tiers(f);return`<tr tabindex="0" data-act="openf" data-id="${esc(f.id)}"><td><div class="who">${av(t)}<div><b>${esc(t?.nom||'—')}</b><small>${esc(f.ref)}${f.num?' · réf. '+esc(f.num):''}</small></div></div></td><td>${fd(f.date)}</td><td>${fd(f.echeance)}</td><td class="n">${eur2(f.ttc)}</td><td class="n">${reste(f)>0.004?eur2(reste(f)):'—'}</td><td>${fPill(f)}</td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Aucune facture.</td></tr>'}</tbody></table>${L.length>100?`<p class="note" style="padding:0 14px 12px">100 factures affichées sur ${L.length}.</p>`:''}`;
+  $('#ftabl').innerHTML=`<table class="stack"><thead><tr><th>Facture</th><th>Date</th><th>Échéance</th><th class="n">Total TTC</th><th class="n">Reste dû</th><th>Statut</th></tr></thead><tbody>${L.slice(0,LIM.f).map(f=>{const t=tiers(f);return`<tr tabindex="0" data-act="openf" data-id="${esc(f.id)}"><td><div class="who">${av(t)}<div><b>${esc(t?.nom||'—')}</b><small>${esc(f.ref)}${f.num?' · réf. '+esc(f.num):''}</small></div></div></td><td>${fd(f.date)}</td><td>${fd(f.echeance)}</td><td class="n">${eur2(f.ttc)}</td><td class="n">${reste(f)>0.004?eur2(reste(f)):'—'}</td><td>${fPill(f)}</td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Aucune facture.</td></tr>'}</tbody></table>${moreBtn('f',L.length)}`;
 }
 
 /* ---------- Comptabilité ---------- */
@@ -1246,7 +1253,7 @@ document.addEventListener('click',e=>{
   else if(a==='dwclose')closeDrawer();
   else if(a==='close')close();
   /* ventes */
-  else if(a==='vconf'){const v=ven(id);snap();confirmer(v,TODAY);v.maj=TODAY;commit('Commande confirmée : les articles sont réservés dans le stock')}
+  else if(a==='vconf'){const v=ven(id);snap();confirmer(v,TODAY);v.maj=TODAY;const mq=manque(v);commit(mq.length?'Commande confirmée, mais stock disponible insuffisant pour : '+mq.map(x=>x.a.nom+' (manque '+(x.l.qte-x.dispo)+')').join(', ')+'. Pensez au réapprovisionnement.':'Commande confirmée : les articles sont réservés dans le stock')}
   else if(a==='vliv'){const v=ven(id);snap();const n=livrer(v,TODAY);if(n===false){hist.pop();toast('Stock insuffisant pour livrer',false);return}done('livrer');commit('Livraison validée : stock mis à jour'+(typeof n==='number'?' (−'+n+' articles)':''))}
   else if(a==='vfac'){const v=ven(id);snap();const f=facturerVente(v,TODAY);done('facturer');commit('Facture '+f.ref+' créée · écriture passée au journal des ventes (411 / 707 / 44571)')}
   else if(a==='vann'){openModal(`<h3>Devis refusé</h3><p class="lead">Pourquoi le client a-t-il refusé ? Cela alimente l’analyse des ventes.</p><div class="chips">${MOTIFS.map(m=>`<button type="button" data-act="vann2" data-id="${esc(id)}" data-v="${esc(m)}">${esc(m)}</button>`).join('')}</div><div class="acts"><div></div><div><button class="btn gh" type="button" data-act="close">Annuler</button></div></div>`)}
@@ -1290,6 +1297,7 @@ document.addEventListener('click',e=>{
   else if(a==='fflt'){fflt=b.dataset.v;renderFactures()}
   else if(a==='ffilt'){ftab='client';fflt=b.dataset.v;go('factures')}
   else if(a==='ffiltf'){ftab='fournisseur';fflt='nonpayee';go('factures')}
+  else if(a==='more'){LIM[b.dataset.v]+=100;render()}
   else if(a==='simreset'){simP=simV=simC=0;renderCompta()}
   else if(a==='ctab'){ctab=b.dataset.v;jmore=40;if(curView()==='compta')renderCompta();else go('compta')}
   else if(a==='jflt'){jflt=b.dataset.v;jmore=40;renderCompta()}
@@ -1364,7 +1372,7 @@ addEventListener('hashchange',route);
 route();save();
 let seen=false;try{seen=!!localStorage.getItem(WKEY)}catch(e){}
 if(!seen)setTimeout(openWelcome,300);
-if(!store)toast('Votre navigateur bloque l’enregistrement : pensez à exporter une sauvegarde.',false);
+if(!store)toast('Votre navigateur bloque l’enregistrement : pensez à exporter une sauvegarde.',false);else if(loadMsg)toast(loadMsg,false);
 }
 
 </script>
