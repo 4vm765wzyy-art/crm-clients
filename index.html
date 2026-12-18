@@ -406,6 +406,10 @@ html,body{background:#fff}
 .simv.pos{border-color:var(--ok)}.simv.neg{border-color:var(--bad)}
 .stats small.mini{display:block;margin-top:2px}
 @media(max-width:700px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats div:nth-child(3){border-left:0}.stats div:nth-child(n+3){border-top:1px solid var(--line)}}
+/* Listes en fiches (petits écrans) : libellés qui passent à la ligne au lieu de chevaucher */
+.stack td{padding-inline-start:calc(9.5em + 14px)}
+.stack td::before{width:9em;margin-inline-start:-9.5em;white-space:normal;overflow-wrap:anywhere;line-height:1.35;padding-inline-end:8px;box-sizing:border-box}
+.stack td:first-child{padding-inline-start:14px}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -965,7 +969,7 @@ function renderContacts(){
   $('#btn-newc').dataset.t=ktab;$('#btn-newc').textContent=ktab==='client'?'Nouveau client':'Nouveau fournisseur';
   const q=$('#kq').value.trim().toLowerCase(),C=ktab==='client';
   const L=(C?S.clients:S.fournisseurs).filter(c=>!q||[c.nom,c.contact,c.ville,c.secteur,c.cat].join(' ').toLowerCase().includes(q)).map(c=>{const F=S.factures.filter(f=>f.tiers===c.id&&f.type===ktab);return{c,ca:r2(sum(F.filter(in12),f=>f.ht)),du:r2(sum(F,reste)),late:F.some(f=>reste(f)>0.004&&f.echeance<TODAY),last:F.reduce((m,f)=>f.date>m?f.date:m,'')}}).sort((a,b)=>b.ca-a.ca);
-  $('#ktabl').innerHTML=`<table class="stack"><thead><tr><th>${C?'Client':'Fournisseur'}</th><th>${C?'Secteur':'Catégorie'}</th><th class="n">${C?'CA 12 mois':'Achats 12 mois'}</th><th class="n">${C?'Reste dû par le client':'Reste à payer'}</th><th>Dernière facture</th></tr></thead><tbody>${L.map(({c,ca,du,late,last})=>`<tr tabindex="0" data-act="openc" data-t="${ktab}" data-id="${esc(c.id)}"><td><div class="who">${av(c)}<div><b>${esc(c.nom)}</b><small>${esc(c.contact||'')}${c.ville?' · '+esc(c.ville):''}</small></div></div></td><td>${esc(C?c.secteur:c.cat)}</td><td class="n">${eur(ca)}</td><td class="n">${du>0.004?`<span style="${late?'color:var(--bad);font-weight:600':''}">${eur(du)}</span>`:'—'}</td><td>${last?fd(last):'—'}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Aucun contact.</td></tr>'}</tbody></table>`;
+  $('#ktabl').innerHTML=`<table class="stack"><thead><tr><th>${C?'Client':'Fournisseur'}</th><th>${C?'Secteur':'Catégorie'}</th><th class="n">${C?'CA 12 mois':'Achats 12 mois'}</th><th class="n">${C?'Reste dû':'Reste à payer'}</th><th>Dernière facture</th></tr></thead><tbody>${L.map(({c,ca,du,late,last})=>`<tr tabindex="0" data-act="openc" data-t="${ktab}" data-id="${esc(c.id)}"><td><div class="who">${av(c)}<div><b>${esc(c.nom)}</b><small>${esc(c.contact||'')}${c.ville?' · '+esc(c.ville):''}</small></div></div></td><td>${esc(C?c.secteur:c.cat)}</td><td class="n">${eur(ca)}</td><td class="n">${du>0.004?`<span style="${late?'color:var(--bad);font-weight:600':''}">${eur(du)}</span>`:'—'}</td><td>${last?fd(last):'—'}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Aucun contact.</td></tr>'}</tbody></table>`;
 }
 
 /* ---------- Rapports ---------- */
