@@ -524,6 +524,14 @@ html,body{background:#fff}
       <div class="grid2">
         <div class="card"><div class="hd"><h2>Entreprise</h2></div><div class="bd">
           <label class="wl" for="s-ent"><span>Nom de l’entreprise (sur les documents)</span><input id="s-ent"></label>
+          <label class="wl" for="s-forme"><span>Forme juridique et capital (ex. SARL au capital de 10 000 €)</span><input id="s-forme"></label>
+          <label class="wl" for="s-adr"><span>Adresse</span><input id="s-adr"></label>
+          <label class="wl" for="s-cpv"><span>Code postal et ville</span><input id="s-cpv"></label>
+          <label class="wl" for="s-tel"><span>Téléphone</span><input id="s-tel" type="tel"></label>
+          <label class="wl" for="s-mail"><span>E-mail</span><input id="s-mail" type="email"></label>
+          <label class="wl" for="s-siret"><span>SIRET</span><input id="s-siret"></label>
+          <label class="wl" for="s-tvai"><span>N° de TVA intracommunautaire</span><input id="s-tvai"></label>
+          <label class="wl" for="s-iban"><span>IBAN (pour le règlement des factures)</span><input id="s-iban"></label>
           <label class="wl" for="s-obj"><span>Objectif de CA mensuel (€ HT)</span><input id="s-obj" type="number" min="0" step="500"></label>
           <label class="wl" for="s-dc"><span>Délai de paiement clients (jours)</span><input id="s-dc" type="number" min="0"></label>
           <label class="wl" for="s-df"><span>Délai de paiement fournisseurs (jours)</span><input id="s-df" type="number" min="0"></label>
@@ -546,6 +554,8 @@ html,body{background:#fff}
         </ol></div></div>
         <div class="card"><div class="hd"><h2>Méthodes de calcul</h2></div><div class="bd"><dl class="meth" style="margin:0">
           <dt>Écritures automatiques</dt><dd>Facture client : 411 au débit (TTC), 707 et 44571 au crédit. Facture fournisseur : 607 et 44566 au débit, 401 au crédit. Encaissement : 512 / 411. Paiement fournisseur : 401 / 512.</dd>
+          <dt>TVA</dt><dd>Taux choisi pour chaque article (20 %, 10 %, 5,5 %, 2,1 % ou 0 %). Les documents détaillent la TVA par taux.</dd>
+          <dt>Avoir</dt><dd>Une facture émise ne se supprime pas : elle s’annule par un avoir, qui passe l’écriture inverse (707 et 44571 au débit, 411 au crédit).</dd>
           <dt>Stock</dt><dd>Réel = entrées − sorties. Réservé = quantités des commandes confirmées non livrées. Disponible = réel − réservé. Valeur = quantité × prix d’achat.</dd>
           <dt>Réapprovisionnement</dt><dd>Si disponible + en commande passe sous le seuil, l’ERP propose de commander jusqu’à deux fois le seuil.</dd>
           <dt>Marge brute</dt><dd>Prix de vente après remise − prix d’achat, multiplié par la quantité. Taux de marge = marge / CA HT.</dd>
@@ -650,8 +660,12 @@ const ven=id=>S.ventes.find(v=>v.id===id);
 const ach=id=>S.achats.find(a=>a.id===id);
 const fac=id=>S.factures.find(f=>f.id===id);
 const tiers=f=>f.type==='client'?cli(f.tiers):frn(f.tiers);
+function creerAvoir(f,d){const c=cli(f.tiers),av={id:'f'+uid(),ref:nref('AV'),type:'client',avoir:true,tiers:f.tiers,origine:f.origine,annule:f.id,date:d,echeance:d,ht:-f.ht,tva:-f.tva,ttc:-f.ttc,marge:-(f.marge||0),remise:f.remise||0,lignes:f.lignes.map(l=>({...l,qte:-l.qte})),paiements:[{date:d,montant:-f.ttc,mode:'Imputé sur la facture '+f.ref}],relances:[]};
+  S.factures.push(av);ecrire(d,'VE',av.ref,'Avoir '+(c?.nom||'')+' (annule '+f.ref+')',[['707',f.ht,0],['44571',f.tva,0],['411',0,f.ttc]]);
+  f.paiements.push({date:d,montant:f.ttc,mode:'Soldée par l’avoir '+av.ref});f.avoirRef=av.ref;const v=ven(f.origine);if(v)v.hist.push([d,'Facture '+f.ref+' annulée par l’avoir '+av.ref]);return av}
 function nref(k){S.seq[k]=(S.seq[k]||0)+1;return k+'-'+String(S.seq[k]).padStart(4,'0')}
-function tot(lignes,rem=0){const brut=r2(sum(lignes,l=>l.qte*l.pu)),dsc=r2(brut*rem/100),ht=r2(brut-dsc),tva=r2(ht*TVA);return{brut,dsc,ht,tva,ttc:r2(ht+tva),marge:r2(sum(lignes,l=>(l.pu*(1-rem/100)-(l.pa||0))*l.qte))}}
+const tvaOf=l=>{const t=l.tva??art(l.aid)?.tva;return t==null||t===''?TVA*100:+t};
+function tot(lignes,rem=0){const brut=r2(sum(lignes,l=>l.qte*l.pu)),dsc=r2(brut*rem/100),ht=r2(brut-dsc),par={};for(const l of lignes){const k=tvaOf(l);par[k]=(par[k]||0)+l.qte*l.pu*(1-rem/100)*k/100}for(const k in par)par[k]=r2(par[k]);const tva=r2(sum(Object.values(par),x=>x));return{brut,dsc,ht,tva,par,ttc:r2(ht+tva),marge:r2(sum(lignes,l=>(l.pu*(1-rem/100)-(l.pa||0))*l.qte))}}
 function ecrire(date,journal,piece,lib,lignes){S.ecritures.push({id:'e'+uid(),date,journal,piece,lib,lignes:lignes.map(([cpt,d,c])=>({cpt,d:r2(d),c:r2(c)}))})}
 function mvt(date,aid,qte,type,doc){S.mouvements.push({id:'m'+uid(),date,aid,qte,type,doc})}
 const stockReel=aid=>sum(S.mouvements.filter(m=>m.aid===aid),m=>m.qte);
@@ -662,10 +676,10 @@ function stk(a){const s=stockReel(a.id),r=reserve(a.id),c=enCommande(a.id);retur
 function etatStock(a,k=stk(a)){if(!a.stocke)return['Service','',''];if(k.s<=0)return['Rupture','bad','r'];if(k.d<a.min)return['À réapprovisionner','warn','w'];return['En stock','ok','o']}
 const reste=f=>r2(f.ttc-sum(f.paiements,p=>p.montant));
 const retard=f=>diff(f.echeance,TODAY);
-function statutF(f){const r=reste(f);if(r<=0.004)return['Payée','ok'];if(f.echeance<TODAY)return['En retard','bad'];if(f.paiements.length)return['Partiellement payée','warn'];return['À échéance','']}
+function statutF(f){if(f.avoir)return['Avoir',''];if(f.avoirRef)return['Annulée par avoir',''];const r=reste(f);if(r<=0.004)return['Payée','ok'];if(f.echeance<TODAY)return['En retard','bad'];if(f.paiements.length)return['Partiellement payée','warn'];return['À échéance','']}
 function dispoPour(v,aid){const autres=sum(S.ventes.filter(x=>x.etat==='commande'&&x.id!==v.id),x=>sum(x.lignes.filter(l=>l.aid===aid),l=>l.qte));return stockReel(aid)-autres}
 function manque(v){return v.lignes.filter(l=>{const a=art(l.aid);return a&&a.stocke&&dispoPour(v,a.id)<l.qte}).map(l=>({l,a:art(l.aid),dispo:Math.max(0,dispoPour(v,l.aid))}))}
-function newVente(cid,lignes,remise,d){const v={id:'v'+uid(),ref:nref('VE'),cid,date:d,etat:'devis',remise:+remise||0,lignes:lignes.map(l=>{const a=art(l.aid);return{aid:a.id,nom:a.nom,unite:a.unite,qte:+l.qte,pu:+a.pv,pa:+a.pa}}),hist:[[d,'Devis créé']]};S.ventes.push(v);return v}
+function newVente(cid,lignes,remise,d){const v={id:'v'+uid(),ref:nref('VE'),cid,date:d,etat:'devis',remise:+remise||0,lignes:lignes.map(l=>{const a=art(l.aid);return{aid:a.id,nom:a.nom,unite:a.unite,qte:+l.qte,pu:+a.pv,pa:+a.pa,tva:tvaOf({aid:a.id})}}),hist:[[d,'Devis créé']]};S.ventes.push(v);return v}
 function confirmer(v,d){v.etat='commande';v.dcmd=d;v.hist.push([d,'Commande confirmée par le client : les articles sont réservés dans le stock'])}
 function livrer(v,d){if(manque(v).length)return false;let n=0;for(const l of v.lignes){const a=art(l.aid);if(a&&a.stocke){mvt(d,a.id,-l.qte,'Livraison client',v.ref);n+=l.qte}}v.etat='livree';v.dliv=d;v.hist.push([d,'Livraison validée : '+n+' article'+(n>1?'s':'')+' sortis du stock']);return n||true}
 function facturerVente(v,d){const t=tot(v.lignes,v.remise),c=cli(v.cid);const f={id:'f'+uid(),ref:nref('FAC'),type:'client',tiers:v.cid,origine:v.id,date:d,echeance:add(d,+(c?.delai??S.delaiClient)),ht:t.ht,tva:t.tva,ttc:t.ttc,marge:t.marge,remise:v.remise,lignes:v.lignes.map(l=>({...l})),paiements:[],relances:[]};S.factures.push(f);
@@ -674,7 +688,7 @@ function payer(f,m,d,mode='Virement'){m=r2(Math.min(m,reste(f)));if(m<=0)return;
   if(f.type==='client')ecrire(d,'BQ',f.ref,'Règlement '+(t?.nom||''),[['512',m,0],['411',0,m]]);else ecrire(d,'BQ',f.ref,'Paiement '+(t?.nom||''),[['401',m,0],['512',0,m]]);
   const o=f.type==='client'?ven(f.origine):ach(f.origine);if(o)o.hist.push([d,(f.type==='client'?'Paiement reçu : ':'Paiement envoyé : ')+eur2(m)+' ('+mode.toLowerCase()+')'+(reste(f)<=0.004?', facture soldée':'')])}
 function annuler(v,d,motif){v.etat='annulee';v.motif=motif||'';v.hist.push([d,'Devis refusé'+(motif?' : '+motif.toLowerCase():'')])}
-function newAchat(fid,lignes,d){const a={id:'a'+uid(),ref:nref('AC'),fid,date:d,etat:'brouillon',lignes:lignes.map(l=>{const x=art(l.aid);return{aid:x.id,nom:x.nom,unite:x.unite,qte:+l.qte,pu:+x.pa}}),hist:[[d,'Commande préparée']]};S.achats.push(a);return a}
+function newAchat(fid,lignes,d){const a={id:'a'+uid(),ref:nref('AC'),fid,date:d,etat:'brouillon',lignes:lignes.map(l=>{const x=art(l.aid);return{aid:x.id,nom:x.nom,unite:x.unite,qte:+l.qte,pu:+x.pa,tva:tvaOf({aid:x.id})}}),hist:[[d,'Commande préparée']]};S.achats.push(a);return a}
 function commander(a,d){a.etat='commandee';a.dcmd=d;a.prevue=add(d,+(frn(a.fid)?.delai||5));a.hist.push([d,'Commande envoyée au fournisseur'])}
 function recevoir(a,d){let n=0;for(const l of a.lignes){mvt(d,l.aid,+l.qte,'Réception fournisseur',a.ref);n+=l.qte}a.etat='recue';a.drec=d;a.hist.push([d,'Marchandise reçue : '+n+' article'+(n>1?'s':'')+' entrés en stock'])}
 function facturerAchat(a,d,num){const t=tot(a.lignes),fo=frn(a.fid);const f={id:'f'+uid(),ref:nref('FRN'),num:num||'',type:'fournisseur',tiers:a.fid,origine:a.id,date:d,echeance:add(d,+S.delaiFrn),ht:t.ht,tva:t.tva,ttc:t.ttc,lignes:a.lignes.map(l=>({...l})),paiements:[],relances:[]};S.factures.push(f);
@@ -695,7 +709,7 @@ function sample(){
   const articles=AR.map((x,i)=>({id:'p'+(i+1),ref:'ART-'+String(i+1).padStart(3,'0'),icon:x[0],nom:x[1],cat:x[2],unite:x[3],pv:x[4],pa:x[5],min:x[6],fid:x[7],stocke:!!x[7]}));
   const C=[['Cabinet Delmas Avocats','Juridique','Toulouse','Anne Delmas','Associée',5],['Clinique des Pins','Santé','Albi','Patrick Morel','Directeur administratif',6],['Agence Horizon Immobilier','Immobilier','Toulouse','Sarah Lopez','Gérante',3],['Lycée des Coteaux','Éducation','Montauban','Jean Ferrand','Intendant',4],['Communauté de communes du Val Vert','Collectivité','Lavaur','Hélène Brun','Responsable des achats',4],['Studio Pixel','Communication','Toulouse','Yanis Haddad','Fondateur',2],['Expert Compta 31','Comptabilité','Blagnac','Michel Roche','Expert-comptable',2],['Hôtel des Tilleuls','Hôtellerie','Toulouse','Camille Dupuy','Directrice',3],['Coworking La Ruche','Immobilier','Toulouse','Antoine Leroy','Gérant',4],['Assurances Vidal & Associés','Assurance','Muret','Éric Vidal','Directeur',2],['Néolab','Technologie','Labège','Chloé Martin','Directrice des opérations',3],['Pharmacie du Centre','Santé','Colomiers','Isabelle Perez','Pharmacienne titulaire',1],['Garage Moderne Auto','Automobile','Balma','Kévin Blanc','Gérant',1],['Crèche Les Petits Pas','Petite enfance','Tournefeuille','Laura Simon','Directrice',1]];
   const clients=C.map((x,i)=>({id:'k'+(i+1),nom:x[0],secteur:x[1],ville:x[2],contact:x[3],fonction:x[4],email:mail(x[3]),tel:'05 61 '+pad(12+i*3)+' '+pad(40+i)+' '+pad(10+i*5%80),delai:x[1]==='Collectivité'||x[1]==='Éducation'?45:30,_w:x[5]}));
-  S={v:1,exemple:true,entreprise:'Bureaux & Cie',objectif:18000,delaiClient:30,delaiFrn:30,loyer:1400,salaires:5200,clients,fournisseurs,articles,ventes:[],achats:[],factures:[],mouvements:[],ecritures:[],seq:{},onb:{},dv:{cid:'',lignes:[],remise:0},da:{fid:'',lignes:[]}};
+  S={v:1,exemple:true,entreprise:'Bureaux & Cie',forme:'SARL au capital de 20 000 € (exemple fictif)',adresse:'12 rue de l’Exemple',cpville:'69000 Lyon',objectif:18000,delaiClient:30,delaiFrn:30,loyer:1400,salaires:5200,clients,fournisseurs,articles,ventes:[],achats:[],factures:[],mouvements:[],ecritures:[],seq:{},onb:{},dv:{cid:'',lignes:[],remise:0},da:{fid:'',lignes:[]}};
   ecrire(start,'OD','AN-'+start.slice(0,4),'Capital et solde bancaire d’ouverture',[['512',25000,0],['101',0,25000]]);
   for(const a of articles)if(a.stocke)mvt(start,a.id,a.min*2+ri(0,a.min),'Inventaire initial','INV');
   const EV={},at=(d,f)=>{(EV[d]=EV[d]||[]).push(f)};
@@ -778,6 +792,7 @@ function todos(){
   const late=facC().filter(f=>statutF(f)[0]==='En retard'),dv=V.filter(v=>v.etat==='devis'&&diff(v.date,TODAY)>=7);
   const sg=suggestions(),rec=S.achats.filter(a=>a.etat==='commandee'),afa=S.achats.filter(a=>a.etat==='recue'),br=S.achats.filter(a=>a.etat==='brouillon');
   const pay=facF().filter(f=>reste(f)>0.004&&diff(TODAY,f.echeance)<=7);
+  if(!S.exemple){const lb=S.lastBackup,dd=lb?diff(lb,TODAY):null;if(!lb||dd>=7)T.push(['alert','warn','Sauvegarde à faire',lb?'Dernière sauvegarde il y a '+dd+' jours':'Aucune sauvegarde exportée : vos données ne sont que dans ce navigateur','Exporter','data-act="expjson"'])}
   if(cmd.length-blk.length)T.push(['truck','warn',(cmd.length-blk.length)+' commande'+(cmd.length-blk.length>1?'s':'')+' client à livrer','Le stock est disponible','Voir','data-act="vtab" data-v="commande"']);
   if(blk.length)T.push(['alert','bad',blk.length+' commande'+(blk.length>1?'s':'')+' bloquée'+(blk.length>1?'s':'')+' faute de stock',blk.map(v=>v.ref).join(', '),'Voir','data-act="vtab" data-v="commande"']);
   if(liv.length)T.push(['invoice','warn',liv.length+' livraison'+(liv.length>1?'s':'')+' à facturer',eur(sum(liv,v=>tot(v.lignes,v.remise).ht))+' HT à facturer','Voir','data-act="vtab" data-v="livree"']);
@@ -863,7 +878,7 @@ function renderComposer(){
   $('#grid').innerHTML=list.map(a=>{const inC=D.lignes.find(l=>l.aid===a.id),k=stk(a),e=etatStock(a,k);
     const info=A?`<p class="st ${e[1]}">Stock ${k.s} · seuil ${a.min}${k.c?' · '+k.c+' en commande':''}</p>${sg[a.id]&&!inC?`<button class="btn sm" type="button" data-act="addq" data-id="${esc(a.id)}" data-q="${sg[a.id]}" style="margin-top:8px">Ajouter ${sg[a.id]} (conseillé)</button>`:''}`:a.stocke?`<p class="st ${k.d>0?(e[1]==='ok'?'ok':'warn'):'bad'}">${k.d>0?k.d+' disponible'+(k.d>1?'s':''):'Indisponible'}${k.c?' · '+k.c+' en commande':''}</p>`:'<p class="st">Service</p>';
     return`<article class="card pc${inC?' in':''}"><div class="art">${svg(a.icon)}${inC?`<span class="q">${esc(inC.qte)}</span>`:''}</div><div class="bd"><h3>${esc(a.nom)}</h3><p class="pr"><b>${eur2(A?a.pa:a.pv)}</b> HT / ${esc(a.unite)}</p>${info}${inC?stepper(a.id,inC.qte):(A&&sg[a.id]?'':`<button class="btn gh sm" type="button" data-act="addp" data-id="${esc(a.id)}" style="margin-top:8px">Ajouter</button>`)}</div></article>`}).join('')||`<p class="empty">${A&&!D.fid?'Choisissez d’abord un fournisseur.':'Aucun article.'}</p>`;
-  const LL=L.map(({l,a})=>({aid:a.id,qte:l.qte,pu:A?a.pa:a.pv,pa:a.pa})),T=tot(LL,A?0:(+D.remise||0));
+  const LL=L.map(({l,a})=>({aid:a.id,qte:l.qte,pu:A?a.pa:a.pv,pa:a.pa,tva:tvaOf({aid:a.id})})),T=tot(LL,A?0:(+D.remise||0));
   const opts=(A?S.fournisseurs:S.clients).slice().sort((x,y)=>x.nom.localeCompare(y.nom,'fr'));
   const warn=A?[]:L.filter(({l,a})=>a.stocke&&l.qte>stk(a).d);
   $('#cart').innerHTML=`<div class="hd"><h2>${A?'Bon de commande':'Devis'}</h2><small>${L.length} ligne${L.length>1?'s':''}</small></div><div class="bd">
@@ -972,7 +987,7 @@ function renderRapports(){
   const bf={};for(const f of facF().filter(in12))bf[f.tiers]=(bf[f.tiers]||0)+f.ht;const fl=Object.entries(bf).sort((a,b)=>b[1]-a[1]);
   $('#r-frn').innerHTML=fl.length?bars(fl.map(([id,v])=>({n:frn(id)?.nom||'—',v,t:eur(v),act:`data-act="openc" data-t="fournisseur" data-id="${esc(id)}"`})),fl[0][1]):'<p class="empty">Pas encore de données.</p>';
 }
-function renderSet(){const m={'s-ent':S.entreprise||'','s-obj':S.objectif,'s-dc':S.delaiClient,'s-df':S.delaiFrn,'s-loy':S.loyer,'s-sal':S.salaires};for(const id in m)if(document.activeElement!==$('#'+id))$('#'+id).value=m[id]}
+function renderSet(){const m={'s-ent':S.entreprise||'','s-forme':S.forme||'','s-adr':S.adresse||'','s-cpv':S.cpville||'','s-tel':S.tel||'','s-mail':S.email||'','s-siret':S.siret||'','s-tvai':S.tvaintra||'','s-iban':S.iban||'','s-obj':S.objectif,'s-dc':S.delaiClient,'s-df':S.delaiFrn,'s-loy':S.loyer,'s-sal':S.salaires};for(const id in m)if(document.activeElement!==$('#'+id))$('#'+id).value=m[id]}
 function render(){const v=COMP[curView()]?'composer':curView();renderNav();
   const R={accueil:renderHome,ventes:renderVentes,achats:renderAchats,composer:renderComposer,stock:renderStock,factures:renderFactures,compta:renderCompta,contacts:renderContacts,rapports:renderRapports,reglages:renderSet};R[v]&&R[v]();
   $('#banner').hidden=!S.exemple;if(!$('#dw').hidden)drawDrawer()}
@@ -1057,9 +1072,10 @@ function drawVente(){
    <div class="inl" style="justify-content:space-between"><button class="lnk" type="button" data-act="openc" data-t="client" data-id="${esc(v.cid)}">Fiche client</button><div class="inl"><button class="btn gh sm" type="button" data-act="dldoc" data-k="v" data-id="${esc(v.id)}">Télécharger le document</button>${v.etat==='devis'||v.etat==='annulee'?`<button class="btn dg sm" type="button" data-act="vdel" data-id="${esc(v.id)}">Supprimer</button>`:''}</div></div>
   </div>`;
 }
-function docInner(title,ref,date,t,lignes,rem,extra){const T=tot(lignes,rem);return`<div class="pr2"><div><h4>${esc(title)} ${esc(ref)}</h4><p><b>${esc(S.entreprise||'')}</b></p><p>Date : ${fd(date)}</p>${extra||''}</div><div><p><b>${esc(t?.nom||'')}</b></p>${t?.contact?`<p>À l’attention de ${esc(t.contact)}</p>`:''}${t?.ville?`<p>${esc(t.ville)}</p>`:''}</div></div>
+function docInner(title,ref,date,t,lignes,rem,extra){const T=tot(lignes,rem);return`<div class="pr2"><div><h4>${esc(title)} ${esc(ref)}</h4><p><b>${esc(S.entreprise||'')}</b></p>${S.adresse?`<p>${esc(S.adresse)}</p>`:''}${S.cpville?`<p>${esc(S.cpville)}</p>`:''}${S.tel||S.email?`<p>${esc([S.tel,S.email].filter(Boolean).join(' · '))}</p>`:''}<p style="margin-top:8px">Date : ${fd(date)}</p>${extra||''}</div><div><p><b>${esc(t?.nom||'')}</b></p>${t?.contact?`<p>À l’attention de ${esc(t.contact)}</p>`:''}${t?.adresse?`<p>${esc(t.adresse)}</p>`:''}${t?.ville?`<p>${esc(t.ville)}</p>`:''}</div></div>
   <div style="overflow-x:auto"><table><thead><tr><th>Désignation</th><th class="n">Qté</th><th class="n">Prix unitaire HT</th><th class="n">Total HT</th></tr></thead><tbody>${lignes.map(x=>`<tr><td>${esc(x.nom)}</td><td class="n">${esc(x.qte)} ${esc(x.unite||'')}</td><td class="n">${eur2(x.pu)}</td><td class="n">${eur2(x.qte*x.pu)}</td></tr>`).join('')}</tbody></table></div>
-  <div class="t2">${T.dsc?`<div><span>Sous-total HT</span><span>${eur2(T.brut)}</span></div><div><span>Remise ${esc(rem)} %</span><span>−${eur2(T.dsc)}</span></div>`:''}<div><span>Total HT</span><span>${eur2(T.ht)}</span></div><div><span>TVA 20 %</span><span>${eur2(T.tva)}</span></div><div><span>Total TTC</span><span>${eur2(T.ttc)}</span></div></div>`}
+  <div class="t2">${T.dsc?`<div><span>Sous-total HT</span><span>${eur2(T.brut)}</span></div><div><span>Remise ${esc(rem)} %</span><span>−${eur2(T.dsc)}</span></div>`:''}<div><span>Total HT</span><span>${eur2(T.ht)}</span></div>${Object.keys(T.par).sort((a,b)=>b-a).map(k=>`<div><span>TVA ${String(k).replace('.',',')} %</span><span>${eur2(T.par[k])}</span></div>`).join('')}<div><span>Total TTC</span><span>${eur2(T.ttc)}</span></div></div>${legal()}`}
+function legal(){const x=[S.forme,S.siret&&'SIRET '+S.siret,S.tvaintra&&'TVA intracommunautaire '+S.tvaintra,S.iban&&'IBAN '+S.iban].filter(Boolean);return x.length?`<p style="font-size:11px;color:#666;margin-top:18px;border-top:1px solid #e3e6ea;padding-top:8px">${esc((S.entreprise||'')+' · '+x.join(' · '))}</p>`:''}
 
 /* Achat */
 function drawAchat(){
@@ -1081,17 +1097,18 @@ function drawAchat(){
 
 /* Facture */
 function drawFacture(){
-  const f=fac(dws.id);if(!f){closeDrawer();return}const t=tiers(f),C=f.type==='client',s=statutF(f),r=reste(f),E=S.ecritures.filter(e=>e.piece===f.ref).sort((a,b)=>a.date.localeCompare(b.date)),o=C?ven(f.origine):ach(f.origine);
+  const f=fac(dws.id);if(!f){closeDrawer();return}const t=tiers(f),C=f.type==='client',s=statutF(f),r=reste(f),E=S.ecritures.filter(e=>e.piece===f.ref||(f.avoirRef&&e.piece===f.avoirRef)).sort((a,b)=>a.date.localeCompare(b.date)),o=C?ven(f.origine):ach(f.origine);
   $('#dwp').innerHTML=`<div class="dwh" style="padding-bottom:14px;border-bottom:1px solid var(--line)">${xbtn}<small style="color:var(--mut)">Facture ${C?'client':'fournisseur'} ${esc(f.ref)}${f.num?' · réf. '+esc(f.num):''}</small><h2>${esc(t?.nom||'—')}</h2>
    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px"><b style="font-size:22px">${eur2(f.ttc)} TTC</b>${fPill(f)}</div>
-   <div class="inl" style="margin-top:12px">${r>0.004?`<button class="btn" type="button" data-act="pay" data-id="${esc(f.id)}">${ic('bank')}${C?'Enregistrer un paiement':'Payer'}</button>`:''}${C&&r>0.004&&s[0]==='En retard'?`<button class="btn gh" type="button" data-act="relance" data-id="${esc(f.id)}">${ic('mail')}Relancer le client</button>`:''}${C&&r>0.004&&s[0]!=='En retard'?`<button class="btn gh" type="button" data-act="mailf" data-id="${esc(f.id)}">${ic('mail')}Envoyer la facture</button>`:''}<button class="btn gh" type="button" data-act="dldoc" data-k="f" data-id="${esc(f.id)}">Télécharger</button></div></div>
-  <div class="dwb"><div class="stats"><div><span>Date</span><b>${fd(f.date)}</b></div><div><span>Échéance</span><b style="color:${s[0]==='En retard'?'var(--bad)':'inherit'}">${fd(f.echeance)}</b></div><div><span>Payé</span><b>${eur(f.ttc-r)}</b></div><div><span>Reste dû</span><b>${eur(r)}</b></div></div>
+   <div class="inl" style="margin-top:12px">${r>0.004?`<button class="btn" type="button" data-act="pay" data-id="${esc(f.id)}">${ic('bank')}${C?'Enregistrer un paiement':'Payer'}</button>`:''}${C&&r>0.004&&s[0]==='En retard'?`<button class="btn gh" type="button" data-act="relance" data-id="${esc(f.id)}">${ic('mail')}Relancer le client</button>`:''}${C&&r>0.004&&s[0]!=='En retard'?`<button class="btn gh" type="button" data-act="mailf" data-id="${esc(f.id)}">${ic('mail')}Envoyer la facture</button>`:''}<button class="btn gh" type="button" data-act="dldoc" data-k="f" data-id="${esc(f.id)}">Télécharger</button>${C&&!f.avoir&&!f.avoirRef&&!f.paiements.length?`<button class="btn gh" type="button" data-act="avoir" data-id="${esc(f.id)}">Annuler par un avoir</button>`:''}</div>${f.avoirRef?`<p class="note" style="margin-top:10px">Cette facture a été annulée par l’avoir ${esc(f.avoirRef)}.</p>`:''}${f.avoir?`<p class="note" style="margin-top:10px">Avoir qui annule la facture ${esc(fac(f.annule)?.ref||'')}. Une facture émise ne se supprime pas : on l’annule par un avoir.</p>`:''}</div>
+  <div class="dwb"><div class="stats"><div><span>Date</span><b>${fd(f.date)}</b></div><div><span>Échéance</span><b style="color:${s[0]==='En retard'?'var(--bad)':'inherit'}">${fd(f.echeance)}</b></div><div><span>${f.avoirRef?'Soldé par avoir':'Payé'}</span><b>${eur(f.ttc-r)}</b></div><div><span>Reste dû</span><b>${eur(r)}</b></div></div>
    ${f.relances?.length?`<div class="callout warn">${ic('mail')}<div>${f.relances.length} relance${f.relances.length>1?'s':''} envoyée${f.relances.length>1?'s':''} : ${f.relances.map(fd).join(', ')}</div></div>`:''}
    ${o?`<div class="smart"><button type="button" data-act="${C?'openv':'opena'}" data-id="${esc(o.id)}"><span class="ico">${ic(C?'cart':'truck')}</span><div><b>${C?'Vente':'Commande'} ${esc(o.ref)}</b><small>document d’origine</small></div></button></div>`:''}
    <div class="card"><div class="hd"><h2>Écritures comptables générées</h2><small>${C?'journaux VE et BQ':'journaux AC et BQ'}</small></div>${E.length?ecrTable(E):'<p class="empty">Aucune écriture.</p>'}</div>
    ${f.paiements.length?`<div class="card"><div class="hd"><h2>Paiements</h2></div><ul class="list">${f.paiements.map(p=>`<li><span class="ico ok">${ic('bank')}</span><div class="tx"><b>${eur2(p.montant)}</b><small>${esc(p.mode||'')} · ${fd(p.date)}</small></div></li>`).join('')}</ul></div>`:''}
-   <div class="paper">${docInner(C?'Facture':'Facture fournisseur',f.ref,f.date,t,f.lignes,f.remise||0,`<p>Échéance : ${fd(f.echeance)}</p>`)}${C?`<p style="font-size:11.5px;color:#666;margin-top:14px">Paiement à ${esc(diff(f.date,f.echeance))} jours. En cas de retard : pénalités au taux de 3 fois l’intérêt légal et indemnité forfaitaire pour frais de recouvrement de 40 € (art. L441-10 du Code de commerce).</p>`:''}</div></div>`;
+   <div class="paper">${docInner(f.avoir?'Avoir':C?'Facture':'Facture fournisseur',f.ref,f.date,t,f.lignes,f.remise||0,`<p>Échéance : ${fd(f.echeance)}</p>`)}${C?mentionsFac(f):''}</div></div>`;
 }
+function mentionsFac(f){return f.avoir?'':`<p style="font-size:11.5px;color:#666;margin-top:14px">Paiement à ${esc(diff(f.date,f.echeance))} jours. En cas de retard : pénalités au taux de 3 fois l’intérêt légal et indemnité forfaitaire pour frais de recouvrement de 40 € (art. L441-10 du Code de commerce).</p>`}
 
 /* Article */
 function drawArt(){
@@ -1111,7 +1128,7 @@ function artForm(a){return`<form id="artf" novalidate><div class="fg">
   <label>Prix de vente HT (€) *<input id="ar-pv" type="number" min="0" step="0.01" value="${esc(a.pv)}"></label><label>Prix d’achat HT (€)<input id="ar-pa" type="number" min="0" step="0.01" value="${esc(a.pa)}"></label>
   <label>Fournisseur<select id="ar-fid"><option value="">Aucun (service, non stocké)</option>${S.fournisseurs.map(f=>`<option value="${esc(f.id)}"${f.id===a.fid?' selected':''}>${esc(f.nom)}</option>`).join('')}</select></label><label>Seuil de réapprovisionnement<input id="ar-min" type="number" min="0" value="${esc(a.min)}"></label>
   ${a.id?'':`<label>Stock initial<input id="ar-st" type="number" min="0" value="0"></label>`}
-  <label>Illustration<select id="ar-icon">${Object.keys(ICONS).map(k=>`<option value="${k}"${a.icon===k?' selected':''}>${esc(ICON_NAMES[k])}</option>`).join('')}</select></label></div>
+  <label>Taux de TVA<select id="ar-tva">${[[20,'20 % (taux normal)'],[10,'10 % (intermédiaire)'],[5.5,'5,5 % (réduit)'],[2.1,'2,1 % (particulier)'],[0,'0 % (exonéré)']].map(([v,l])=>`<option value="${v}"${+(a.tva??20)===v?' selected':''}>${l}</option>`).join('')}</select></label><label>Illustration<select id="ar-icon">${Object.keys(ICONS).map(k=>`<option value="${k}"${a.icon===k?' selected':''}>${esc(ICON_NAMES[k])}</option>`).join('')}</select></label></div>
   <p class="err" id="arerr"></p><div class="inl" style="justify-content:flex-end"><button class="btn" type="submit">Enregistrer</button></div></form>`}
 
 /* Contact */
@@ -1131,7 +1148,7 @@ function contactForm(c,t){const C=t==='client';return`<form id="cf" data-t="${t}
   <label class="full">Raison sociale *<input id="c-nom" value="${esc(c.nom)}"></label>
   <label>Contact<input id="c-contact" value="${esc(c.contact)}"></label><label>Fonction<input id="c-fonction" value="${esc(c.fonction)}"></label>
   <label>E-mail<input id="c-email" type="email" value="${esc(c.email)}"></label><label>Téléphone<input id="c-tel" type="tel" value="${esc(c.tel)}"></label>
-  <label>Ville<input id="c-ville" value="${esc(c.ville)}"></label><label>${C?'Secteur':'Catégorie'}<input id="c-sec" value="${esc(C?c.secteur:c.cat)}"></label>
+  <label class="full">Adresse<input id="c-adresse" value="${esc(c.adresse)}"></label><label>Code postal et ville<input id="c-ville" value="${esc(c.ville)}"></label><label>${C?'Secteur':'Catégorie'}<input id="c-sec" value="${esc(C?c.secteur:c.cat)}"></label>
   <label>${C?'Délai de paiement (jours)':'Délai de livraison (jours)'}<input id="c-delai" type="number" min="0" value="${esc(C?(c.delai??S.delaiClient):(c.delai??5))}"></label></div>
   <p class="err" id="cerr"></p><div class="inl" style="justify-content:flex-end"><button class="btn" type="submit">Enregistrer</button></div></form>`}
 let forC=false;
@@ -1297,6 +1314,8 @@ document.addEventListener('click',e=>{
   else if(a==='fflt'){fflt=b.dataset.v;renderFactures()}
   else if(a==='ffilt'){ftab='client';fflt=b.dataset.v;go('factures')}
   else if(a==='ffiltf'){ftab='fournisseur';fflt='nonpayee';go('factures')}
+  else if(a==='avoir'){const f=fac(id);openModal(`<h3>Annuler la facture ${esc(f.ref)}</h3><p class="lead">Une facture émise ne peut pas être supprimée. Pilote crée un avoir de ${esc(eur2(f.ttc))} TTC qui l’annule et passe l’écriture inverse (707 et 44571 au débit, 411 au crédit).</p><div class="acts"><div></div><div><button class="btn gh" type="button" data-act="close">Retour</button><button class="btn dg" type="button" data-act="avoirgo" data-id="${esc(f.id)}">Créer l’avoir</button></div></div>`)}
+  else if(a==='avoirgo'){const f=fac(id);snap();const av=creerAvoir(f,TODAY);close();commit('Avoir '+av.ref+' créé : la facture '+f.ref+' est annulée et l’écriture inverse est passée')}
   else if(a==='more'){LIM[b.dataset.v]+=100;render()}
   else if(a==='simreset'){simP=simV=simC=0;renderCompta()}
   else if(a==='ctab'){ctab=b.dataset.v;jmore=40;if(curView()==='compta')renderCompta();else go('compta')}
@@ -1314,11 +1333,11 @@ document.addEventListener('click',e=>{
   else if(a==='undo'){close();undo()}
   else if(a==='onb'){const v=b.dataset.v;if(v==='tour')tour(0);else if(v==='reassort')openReassort();else{const [k,x]=v.split(':');if(k==='goto')go(x);else if(k==='vtab'){vtab=x;go('ventes')}else if(k==='ffilt'){ftab='client';fflt=x;go('factures')}}}
   else if(a==='onbhide'){S.onb.hide=1;quiet()}
-  else if(a==='dldoc'){const k=b.dataset.k;if(k==='v'){const v=ven(id);offer(v.ref+'.html',docHTML(v.ref,docInner('Document',v.ref,v.date,cli(v.cid),v.lignes,v.remise,'')))}else if(k==='a'){const x=ach(id);offer(x.ref+'.html',docHTML(x.ref,docInner('Bon de commande',x.ref,x.date,frn(x.fid),x.lignes,0,'')))}else{const f=fac(id);offer(f.ref+'.html',docHTML(f.ref,docInner('Facture',f.ref,f.date,tiers(f),f.lignes,f.remise||0,`<p>Échéance : ${fd(f.echeance)}</p>`)))}}
+  else if(a==='dldoc'){const k=b.dataset.k;if(k==='v'){const v=ven(id);offer(v.ref+'.html',docHTML(v.ref,docInner('Document',v.ref,v.date,cli(v.cid),v.lignes,v.remise,'')))}else if(k==='a'){const x=ach(id);offer(x.ref+'.html',docHTML(x.ref,docInner('Bon de commande',x.ref,x.date,frn(x.fid),x.lignes,0,'')))}else{const f=fac(id),C=f.type==='client';offer(f.ref+'.html',docHTML(f.ref,docInner(f.avoir?'Avoir':C?'Facture':'Facture fournisseur',f.ref,f.date,tiers(f),f.lignes,f.remise||0,f.avoir?'':`<p>Échéance : ${fd(f.echeance)}</p>`)+(C?mentionsFac(f):'')))}}
   else if(a==='chargesnow'){snap();if(chargesMois(TODAY))commit('Loyer et salaires du mois comptabilisés en banque');else{hist.pop();toast('Les charges de ce mois sont déjà comptabilisées',false)}}
   else if(a==='vider'){snap();S={...S,exemple:false,clients:[],fournisseurs:[],articles:[],ventes:[],achats:[],factures:[],mouvements:[],ecritures:[],seq:{},dv:{cid:'',lignes:[],remise:0},da:{fid:'',lignes:[]}};closeDrawer();commit('Base vidée')}
   else if(a==='exemple'){snap();sample();norm();closeDrawer();commit('Exemple rechargé')}
-  else if(a==='expjson')offer('sauvegarde-erp-'+TODAY+'.json',JSON.stringify({...S,exemple:false},null,1));
+  else if(a==='expjson'){S.lastBackup=TODAY;save();offer('sauvegarde-erp-'+TODAY+'.json',JSON.stringify({...S,exemple:false},null,1));render()}
   else if(a==='csvf')offer('factures-'+TODAY+'.csv',csv([['Numéro','Type','Tiers','Date','Échéance','HT','TVA','TTC','Reste dû','Statut'],...S.factures.map(f=>[f.ref,f.type,tiers(f)?.nom||'',fd(f.date),fd(f.echeance),num(f.ht),num(f.tva),num(f.ttc),num(reste(f)),statutF(f)[0]])]));
   else if(a==='csvs')offer('stock-'+TODAY+'.csv',csv([['Référence','Article','Catégorie','Stock réel','Réservé','Disponible','En commande','Seuil','Prix achat','Prix vente','Valeur stock','État'],...S.articles.map(x=>{const k=stk(x);return[x.ref,x.nom,x.cat,k.s,k.r,k.d,k.c,x.min,num(x.pa),num(x.pv),num(k.v),etatStock(x,k)[0]]})]));
   else if(a==='csve')offer('ecritures-'+TODAY+'.csv',csv([['Date','Journal','Pièce','Compte','Intitulé','Libellé','Débit','Crédit'],...S.ecritures.slice().sort((x,y)=>x.date.localeCompare(y.date)).flatMap(x=>x.lignes.map(l=>[fd(x.date),x.journal,x.piece,l.cpt,PCG[l.cpt]||'',x.lib,num(l.d),num(l.c)]))]));
@@ -1333,11 +1352,11 @@ document.addEventListener('submit',e=>{const id=e.target.id;e.preventDefault();
   if(id==='payf'){const f=fac(e.target.dataset.id),m=+$('#p-m').value,d=$('#p-d').value||TODAY;if(!(m>0)){$('#perr').textContent='Indiquez un montant.';return}if(m>reste(f)+0.004){$('#perr').textContent='Le montant dépasse le reste dû ('+eur2(reste(f))+').';return}
     snap();payer(f,m,d,$('#p-mode').value);if(f.type==='client')done('paiement');close();commit(f.type==='client'?'Paiement enregistré · écriture en banque (512 / 411) et compte client mis à jour':'Paiement fournisseur enregistré · écriture en banque (401 / 512)')}
   else if(id==='artf'){const g=k=>$('#ar-'+k).value.trim(),nom=g('nom'),pv=g('pv');if(!nom||pv===''){$('#arerr').textContent='Indiquez la désignation et le prix de vente.';return}
-    snap();const o={nom,cat:g('cat')||'Autre',unite:g('unite')||'pièce',pv:+pv,pa:+g('pa')||0,fid:g('fid'),min:+g('min')||0,icon:g('icon')};o.stocke=!!o.fid;
+    snap();const o={nom,cat:g('cat')||'Autre',unite:g('unite')||'pièce',pv:+pv,pa:+g('pa')||0,fid:g('fid'),min:+g('min')||0,icon:g('icon'),tva:+g('tva')};o.stocke=!!o.fid;
     if(dws&&dws.type==='art'&&$('#ov').hidden){Object.assign(art(dws.id),o);commit('Article mis à jour');return}
     const n=S.articles.length+1,x={id:'p'+uid(),ref:'ART-'+String(n).padStart(3,'0'),...o};S.articles.push(x);const st=+($('#ar-st')?.value||0);if(st>0&&x.stocke)mvt(TODAY,x.id,st,'Inventaire initial','INV');close();commit('Article créé');openDrawer('art',x.id)}
   else if(id==='cf'){const t=e.target.dataset.t,g=k=>$('#c-'+k).value.trim();if(!g('nom')){$('#cerr').textContent='Indiquez la raison sociale.';return}
-    snap();const o={nom:g('nom'),contact:g('contact'),fonction:g('fonction'),email:g('email'),tel:g('tel'),ville:g('ville'),delai:+g('delai')||0};if(t==='client')o.secteur=g('sec');else o.cat=g('sec');
+    snap();const o={nom:g('nom'),contact:g('contact'),fonction:g('fonction'),email:g('email'),tel:g('tel'),adresse:g('adresse'),ville:g('ville'),delai:+g('delai')||0};if(t==='client')o.secteur=g('sec');else o.cat=g('sec');
     if(dws&&dws.type==='c'&&$('#ov').hidden){Object.assign(t==='client'?cli(dws.id):frn(dws.id),o);commit('Coordonnées enregistrées');return}
     const x={id:(t==='client'?'k':'f')+uid(),...o};(t==='client'?S.clients:S.fournisseurs).push(x);close();
     if(forC){if(t==='client')S.dv.cid=x.id;else S.da.fid=x.id;forC=false;commit(t==='client'?'Client ajouté':'Fournisseur ajouté');return}
@@ -1351,7 +1370,7 @@ document.addEventListener('change',e=>{const t=e.target;
   else if(t.id==='d-rem'){S.dv.remise=+t.value;quiet()}
 });
 document.addEventListener('input',e=>{if(e.target.id==='d-rem')$('#d-remo').textContent=e.target.value+'\u202f%'});
-for(const [id,k,isNum] of [['s-ent','entreprise'],['s-obj','objectif',1],['s-dc','delaiClient',1],['s-df','delaiFrn',1],['s-loy','loyer',1],['s-sal','salaires',1]])$('#'+id).addEventListener('change',e=>{snap();S[k]=isNum?Math.max(0,+e.target.value||0):e.target.value.trim();commit('Réglage enregistré')});
+for(const [id,k,isNum] of [['s-ent','entreprise'],['s-forme','forme'],['s-adr','adresse'],['s-cpv','cpville'],['s-tel','tel'],['s-mail','email'],['s-siret','siret'],['s-tvai','tvaintra'],['s-iban','iban'],['s-obj','objectif',1],['s-dc','delaiClient',1],['s-df','delaiFrn',1],['s-loy','loyer',1],['s-sal','salaires',1]])$('#'+id).addEventListener('change',e=>{snap();S[k]=isNum?Math.max(0,+e.target.value||0):e.target.value.trim();commit('Réglage enregistré')});
 document.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch();return}
   if(e.key==='Escape'){if(ti>=0)tour(-1);else if(!$('#ov').hidden)close();else if(!$('#dw').hidden)closeDrawer();else $('#cmenu').hidden=true;return}
